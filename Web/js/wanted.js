@@ -12,6 +12,8 @@
 // 257.907, the city's ordinance alike); reckless driving 93 days and $500 (257.626(2)); leaving the scene 90 days and
 // $100 (257.617a, 257.618); fleeing an officer, fourth degree, a felony of two years and $500 (257.602a(2))
 const KINDS = {
+  stadiumThrow: { sev: 1, stars: 'seen', stadium: true, law: 'Stadium game rule', what: 'Throwing a bottle into the crowd' },
+  stadiumEntry: { sev: 1, stars: 'seen', stadium: true, law: 'Stadium game rule', what: 'Unauthorized field entry' },
   speed: { sev: 1, stars: 'never', fine: 100, law: 'MCL 257.627', what: 'Speeding' },
   red: { sev: 1, stars: 'never', fine: 100, law: 'MCL 257.612', what: 'Disobeying a red signal' },
   oneway: { sev: 1, stars: 'never', fine: 100, law: 'MCL 257.641', what: 'Driving the wrong way on a one-way street' },
@@ -152,10 +154,11 @@ function createWanted() {
     else {
       // the most it could all have come to, every count of it, one after another
       let fine = 0, jail = 0;
+      const driving = [...record.keys()].some(kind => !KINDS[kind].stadium);
       for (const [kind, r] of record) { const k = KINDS[kind]; fine += (k.fine ?? 0) * r.n; jail += (k.jail ?? 0) * r.n; }
-      lines.push(`Maximum penalty: $${fine.toLocaleString('en-US')} in fines${jail ? ` and ${timeOf(jail)} in jail` : ''}`);
+      if (driving) lines.push(`Maximum penalty: $${fine.toLocaleString('en-US')} in fines${jail ? ` and ${timeOf(jail)} in jail` : ''}`);
     }
-    lines.push(record.size ? 'You get off with a warning this time. Drive safely.' : 'Warning only. Drive safely.');
+    lines.push([...record.keys()].some(kind => KINDS[kind].stadium) ? 'Warning only. Follow stadium staff instructions.' : record.size ? 'You get off with a warning this time. Drive safely.' : 'Warning only. Drive safely.');
     return lines.join('\n');
   }
 

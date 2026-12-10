@@ -169,6 +169,11 @@
         </button>
       </div>
       <span class="toolbar-divider" aria-hidden="true"></span>
+      <button id="btn-game-day" class="tool-btn game-day-shortcut" type="button" title="Big House game day · Teleport to the Michigan sideline" aria-label="Big House game day">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><path transform="translate(0 100) scale(1 -1)" d="M0 0H38V16H31V52L50 25L69 52V16H62V0H100V16H92V84H100V100H72L50 68L28 100H0V84H8V16H0Z"/></svg>
+        <span class="tool-label">Big House</span>
+      </button>
+      <button id="btn-game-day-actions" class="tool-btn" type="button" popovertarget="stadium-popover" hidden>Game day ▾</button>
       <button id="btn-teleport" class="tool-btn" type="button" popovertarget="teleport-popover" title="Teleport the active player">
         <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span class="tool-label">Teleport</span><svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg>
       </button>
@@ -463,6 +468,27 @@
       <span id="fullmap-counts" class="legend-counts"></span>
     </div>
   </section>
+
+
+  <div id="stadium-popover" class="popover game-day-popover" popover data-side="below" data-anchor="hud-toolbar" aria-label="Game day actions">
+    <div class="game-day-title">THE BIG HOUSE</div>
+    <button type="button" class="pop-item" data-game-day-action="drink">Drink Fireball shooter</button>
+    <button type="button" class="pop-item" data-game-day-action="aim">Aim / throw bottle</button>
+    <button type="button" class="pop-item" data-game-day-action="chant">Start a chant</button>
+    <button type="button" class="pop-item" data-game-day-action="rush">Rush the field</button>
+    <button type="button" class="pop-item" data-game-day-action="newgame">Start new game</button>
+    <button type="button" class="pop-item" data-game-day-action="return">Return to sideline</button>
+  </div>
+  <section id="game-day-hud" class="game-day-hud" aria-label="Michigan versus Ohio State" hidden>
+    <strong id="game-day-score"></strong><span id="game-day-play"></span>
+  </section>
+  <div id="game-day-caption" class="game-day-caption" role="status" aria-live="polite" hidden></div>
+  <div id="game-day-aim" class="game-day-aim" hidden>
+    <span class="game-day-reticle" aria-hidden="true">+</span>
+    <span>Look to aim · Hold and release to throw</span>
+    <button id="game-day-throw" type="button">Hold to throw</button>
+    <button id="game-day-cancel" type="button">Cancel</button>
+  </div>
 
 </body>
 </html>

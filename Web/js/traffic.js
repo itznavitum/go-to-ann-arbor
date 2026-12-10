@@ -3390,6 +3390,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
   // reach, `fled` once they've run from it a while
   const pursuit = { units: [], state: 'none', since: 0, still: 0, hidden: 0, nextUnit: 0, fled: false };
   const wanted = createWanted();
+  const stadiumReports = new Set();
   const policeHeli = createPoliceHeli(scene);
   // the cruiser the player just hit, which joins first
   let rammedCop = null;
@@ -4701,6 +4702,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     // Lamp: all of it let go at once, the game put back to its start (main.js resetGame): the pursuit over, the record
     // wiped and the helicopter gone, nothing said about it
     resetPolice() {
+      stadiumReports.clear();
       endPursuit('the game reset');
       wanted.clear(clock);
       policeHeli.reset();
@@ -4708,6 +4710,14 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections, c
     },
     // the clock traffic goes by, for the frame's to go on from when the game's code runs again (main.js)
     get clock() { return clock; },
+    reportStadiumIncident(kind, id, epoch, seen = true) {
+      if (!seen || !['stadiumThrow', 'stadiumEntry'].includes(kind)) return;
+      const key = `${epoch}:${id}`;
+      if (stadiumReports.has(key)) return;
+      stadiumReports.add(key);
+      if (stadiumReports.size > 64) stadiumReports.delete(stadiumReports.values().next().value);
+      offence(kind, null, 0, true, 0);
+    },
     offence: (kind, detail = null) => offence(kind, detail, 0, null, kind === 'fixture' ? 0 : 2),
     crowdStats: pedestrianSystem.stats,
     setPedestrianHitListener: (fn) => pedestrianSystem.setHitListener((x, z, speed, who = 0, ...rest) => {

@@ -275,6 +275,7 @@ class GamepadControls {
       this.callbacks.onMapInput?.({ move: stick(pad, 0), pan: stick(pad, 2), zoom, go, mark, clear, search: menu }, dt);
       return;
     }
+    const contextConsumed = this.callbacks.onContextInput?.({ rt: Boolean(held(7)), cancel: Boolean(edge(1)) }) || false;
     if (cycleMode) this.callbacks.onCycleMode?.(cycleMode);
     if (revision !== this.revision) return;
     if (getInOut) this.callbacks.onGetInOut?.();
@@ -284,7 +285,7 @@ class GamepadControls {
     // the right stick's click: in a car with nitrous, held, the nitrous (controllers.js); otherwise the camera recentred
     const bottle = this.controller.activeMode === 'car' && !!this.controller.entities?.car?.nos;
     if (recenter && !bottle) this.camera.resetOrbit();
-    if (horn) this.callbacks.onHorn?.();
+    if (horn && !contextConsumed) this.callbacks.onHorn?.();
     if (siren) this.callbacks.onSiren?.();
     if (radio) this.callbacks.onRadio?.(radio);
 

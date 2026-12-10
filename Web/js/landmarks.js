@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { FIELD } from './stadium-space.js';
 import { stadiumGround, groundHeight } from './terrain.js';
 import { GEO } from './city-geodata.js';
 import { buildCampusLandmarks, builder, landmarkGlass } from './campus-landmarks.js';
@@ -107,7 +108,7 @@ function buildBigHouse(group, colliders) {
     field.add(m);
     return m;
   };
-  const W = 48.8, L = 91.4, EZ = 9.1; // 53⅓ yards wide, 100 yards and two end zones long
+  const W = FIELD.width, L = FIELD.length, EZ = FIELD.endZone; // 53⅓ yards wide, 100 yards and two end zones long
   for (let i = 0; i < 20; i++) flat(W + 6, L / 20, i % 2 ? 0x356f2e : 0x2f672a, 0.0, 0, -L / 2 + (i + 0.5) * (L / 20));
   // the end zones are turf, MICHIGAN across each in maize outlined in blue (below)
   flat(W + 6, EZ + 3, 0x2f672a, 0.01, 0, -(L / 2 + (EZ + 3) / 2));
@@ -362,7 +363,8 @@ function buildBigHouse(group, colliders) {
   cx2.font = '900 250px "Helvetica Neue", Helvetica, Arial, sans-serif';
   cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
   cx2.fillText('GO BLUE', 620, 212, 1100);
-  const screenTex = new THREE.CanvasTexture(phoneCanvas(cv));
+  const screenCanvas = phoneCanvas(cv);
+  const screenTex = new THREE.CanvasTexture(screenCanvas);
   screenTex.colorSpace = THREE.SRGBColorSpace;
   screenTex.anisotropy = 8;
   const screenMat = new THREE.MeshBasicNodeMaterial({ map: screenTex });
@@ -383,6 +385,7 @@ function buildBigHouse(group, colliders) {
   backTex.colorSpace = THREE.SRGBColorSpace;
   backTex.anisotropy = 8;
   const backMat = new THREE.MeshStandardNodeMaterial({ map: backTex, roughness: 0.55 });
+  const screens = [];
   for (const s of [-1, 1]) {
     const a = s < 0 ? -Math.PI / 2 : Math.PI / 2, rOut = radiiAt(a)[1];
     const bz = cz + s * (rOut - 2);
@@ -393,7 +396,7 @@ function buildBigHouse(group, colliders) {
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(31, 10), screenMat);
     screen.position.set(cx, G + 23.5, bz - s * 1.05);
     if (s > 0) screen.rotation.y = Math.PI;
-    group.add(screen);
+    group.add(screen); screens.push(screen);
     const back = new THREE.Mesh(new THREE.PlaneGeometry(33, 13.5), backMat);
     back.position.set(cx, G + 23, bz + s * 1.02);
     if (s < 0) back.rotation.y = Math.PI;
@@ -439,13 +442,36 @@ function buildBigHouse(group, colliders) {
   }
   // stood on the ground it was measured from: setOnTerrain leaves it be
   group.userData.terrain = 'set';
+  let last = '', disposed = false;
+  return {
+    screens,
+    set(state) {
+      if (disposed) return;
+      const clock = state.overtime ? 'OVERTIME' : `Q${state.quarter} ${Math.floor(state.clock / 60)}:${String(Math.floor(state.clock % 60)).padStart(2, '0')}`;
+      const text = `${state.scores.michigan}|${state.scores.osu}|${clock}|${state.phase}|${state.down}|${Math.ceil(state.target - state.spot)}`;
+      if (text === last) return; last = text;
+      const g = screenCanvas.getContext('2d'), w = screenCanvas.width, h = screenCanvas.height;
+      g.fillStyle = '#00274c'; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = '#ffcb05'; g.font = `900 ${h * 0.24}px Arial`;
+      g.fillText(`MICHIGAN ${state.scores.michigan}  ·  OHIO STATE ${state.scores.osu}`, w / 2, h * 0.35, w * 0.95);
+      g.fillStyle = '#fff'; g.font = `bold ${h * 0.16}px Arial`;
+      g.fillText(state.phase === 'final' ? state.scores.michigan > state.scores.osu ? 'MICHIGAN WINS! GO BLUE!' : 'FIELD RUSHED · GAME ENDED' : `${clock}   ${state.possession === 'michigan' ? 'MICH' : 'OSU'} BALL   ${state.down} & ${Math.max(0, Math.ceil(state.target - state.spot))}`, w / 2, h * 0.72, w * 0.95);
+      screenTex.needsUpdate = true;
+    },
+    reset() {
+      if (disposed) return; last = '';
+      const g = screenCanvas.getContext('2d'); g.fillStyle = '#00274c'; g.fillRect(0, 0, screenCanvas.width, screenCanvas.height);
+      g.fillStyle = '#ffcb05'; g.font = `900 ${screenCanvas.height * 0.6}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('GO BLUE', screenCanvas.width / 2, screenCanvas.height / 2); screenTex.needsUpdate = true;
+    },
+    dispose() { if (disposed) return; disposed = true; screenTex.dispose(); screenCanvas.width = screenCanvas.height = 1; }
+  };
 }
 
 function buildLandmarks(scene) {
   const group = new THREE.Group();
   group.name = 'AnnArborLandmarks';
   const colliders = [];
-  buildBigHouse(group, colliders);
+  const boardAdapter = buildBigHouse(group, colliders);
   // Burton Tower, Hill Auditorium and the Union, modelled by hand in place of the survey's blocks
   const campus = buildCampusLandmarks(group, colliders, GEO.landmarks || {});
   // (the Michigan Theater's own model is left out at the person's wish: the survey's building stands there)
@@ -460,12 +486,14 @@ function buildLandmarks(scene) {
   // Lamp: on the Xbox the landmarks built as one mesh across the town (campus-landmarks.js, more-landmarks.js) are cut
   // by where they stand, so each building is culled and hidden on its own
   if (reach) for (const o of [...group.children]) if (/^(CampusLandmark|MoreLandmarks)/.test(o.name)) splitByCell(o, 300);
+  for (const screen of boardAdapter.screens) screen.removeFromParent();
   const { before, after } = mergeStatic(group, 400, { share: !!reach });
+  group.add(...boardAdapter.screens);
   // Lamp: on the Xbox none drawn beyond about a kilometre (the city's culling scales a distance by `farCut`)
   if (reach) group.traverse((o) => { if (o.isMesh && !o.userData.cullDistance) o.userData.cullDistance = reach / TIER.farCut; });
   console.info(`[landmarks] the Big House, ${campus.join(', ')}; ${before} pieces drawn as ${after}`);
   scene.add(group);
-  return { group, colliders };
+  return { group, colliders, boardAdapter };
 }
 
 export { buildLandmarks, bryantParkLawn };

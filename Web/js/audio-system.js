@@ -1,3 +1,4 @@
+import { createStadiumAudio } from './stadium-audio.js';
 import { createSynthResources, createMotorVoice, setControlRate } from './audio-synthesis.js';
 import { createEventResources, playEvent, createWindVoice } from './audio-events.js';
 import { CityAudioSources } from './audio-sources.js';
@@ -280,6 +281,7 @@ class CityAudioSystem {
   }
 
   reset() {
+    this.stadiumVoice?.stop();
     for (const pool of [this.motors, this.sirens]) {
       for (const slot of pool.values()) { slot.voice.dispose(); slot.emitter.dispose(); }
       pool.clear();
@@ -811,6 +813,21 @@ class CityAudioSystem {
     smooth(v.lfo.frequency, 0.3 + rate * 0.5, now, 0.2);
   }
 
+  stadium(level, pulse = 0) {
+    if (!this.enabled || document.hidden || !this.ready || this.context?.state !== 'running') { this.stadiumVoice?.stop(); return; }
+    if (!this.stadiumVoice && level > 0) this.stadiumVoice = createStadiumAudio(this.context, this.mix);
+    this.stadiumVoice?.update(level, pulse);
+  }
+
+  stadiumSay(text, priority = 2) {
+    this.unlock();
+    if (!this.enabled || document.hidden || !this.ready || this.context?.state !== 'running') return false;
+    this.stadiumVoice ??= createStadiumAudio(this.context, this.mix);
+    return this.stadiumVoice.say(text, priority);
+  }
+
+  stopStadiumSpeech() { this.stadiumVoice?.stop(); }
+
   update(dt, elapsed, camera, night = false) {
     // not playing yet, or stopped by the system: asked again about once a second, since a controller's buttons reach
     // the page as no event the gesture handlers hear (it's cheap while the browser still waits for a click or key)
@@ -960,6 +977,7 @@ class CityAudioSystem {
 
   dispose() {
     this.disposed = true;
+    this.stadiumVoice?.dispose(); this.stadiumVoice = null;
     for (const system of this.collisionSystems) system.setCollisionListener?.(null);
     document.removeEventListener('pointerdown', this.onGesture);
     document.removeEventListener('pointerup', this.onGesture);

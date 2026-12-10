@@ -717,6 +717,8 @@ class ThirdPersonControllerManager {
   }
 
   setMode(mode) {
+    this.movementEpoch = (this.movementEpoch || 0) + 1;
+    if (this.entities?.person) this.entities.person.stadiumPose = null;
     if (!this.entities[mode]) return;
     const person = this.entities.person;
     if (person.onBus && mode !== 'person') this.getOffBus(this.traffic?.leaveBus());
@@ -770,6 +772,8 @@ class ThirdPersonControllerManager {
   }
 
   teleportActiveTo(x, z, heading = Math.PI, savedAltitude = null) {
+    this.movementEpoch = (this.movementEpoch || 0) + 1;
+    this.entities.person.stadiumPose = null;
     if (this.entities.person.onBus) { this.traffic?.leaveBus(); this.getOffBus(null); }
     const ent = this.getActiveEntity();
     // (somewhere else from a train's cab: the train is left standing on its line, and the player is there in their
@@ -903,6 +907,8 @@ class ThirdPersonControllerManager {
         if (Math.hypot(dx + sinH * back, dz + cosH * back) < other.radius + Math.max(body[entity.type][0], 0.5) + 0.1) return false;
       }
       for (const c of this.nearColliders(p.x, p.z, reach)) {
+        // The stadium polygon encloses its empty interior; only skip it on the flat turf, never its rim or separate structures.
+        if (this.activeMode === 'person' && isStadium(c) && bowlSurface(p.x, p.z) === -15) continue;
         if (buildingContact(c, p.x, baseY, p.z, shape)) return false;
       }
       return true;
@@ -3224,6 +3230,7 @@ class ThirdPersonControllerManager {
         else if (p.chute) p.rig.skydive(dt, p.position.x, p.position.y + 0.5 + 0.45 * p.chute.open, p.position.z, p.heading, p.chute.flat || 0, p.chute.bank || 0, p.chute.track || 0, p.chute.open);
         else if (p.fallen?.getUp >= 0) p.rig.update(dt, p.position.x, p.position.z, p.heading, personGround, this, 0, true, DIVE_GET_UP + p.fallen.getUp);
         else if (p.swimming) p.rig.swim(dt, p.position.x, (waterLevel(p.position.x, p.position.z) ?? p.position.y + 1) + Math.min(0, p.position.y + 1 - (waterLevel(p.position.x, p.position.z) ?? p.position.y + 1)), p.position.z, p.heading, Math.min(1, Math.abs(p.speed) / 1.8));
+        else if (p.stadiumPose && !p.fallen && !p.jumping) p.rig.perch(this._sitRoot(p), p.stadiumPose);
         else if (!p.fallen) p.rig.update(dt, p.position.x, p.position.z, p.heading, personGround, this, jumpAir);
         p.crowd.begin();
         p.crowd.add(p.rig, 0);
@@ -3965,7 +3972,7 @@ class ThirdPersonControllerManager {
     if (dt <= 0) return;
     const p = this.entities.person;
     // lined up over a golf ball (golf-play.js places and poses them)
-    if (p.golf || p.fishing) { p.speed = p.verticalVel = 0; p.grounded = true; return; }
+    if (p.golf || p.fishing || p.stadiumPose) { p.speed = p.verticalVel = 0; p.grounded = true; return; }
     if (p.sitting) {
       const st = p.sitting, seat = st.seat;
       // moved off it some other way (a teleport, a reset), or the seat knocked over under them: no longer sitting

@@ -43,6 +43,12 @@ import { gpuOnly, releaseUploaded, useRenderer } from './gpu-only.js';
 import { multiRange, setMultiRangeRenderer } from './multi-range.js';
 import { TIER, XBOX, QUALITY_CHOOSABLE, qualityChoice, setQualityChoice } from './device-tier.js';
 import { FILLS, fillWindow, stageSize, RENDER_SCALE } from './stage.js';
+import { StadiumEvent } from './stadium-event.js';
+import { stadiumSpace, stadiumAreaContains, onField } from './stadium-space.js';
+import { STADIUM, FIELD_Y, carSurface, bowlSurface } from './stadium-shape.js';
+import { createStadiumActors } from './stadium-actors.js';
+import { createStadiumCrowd } from './stadium-crowd.js';
+import { createStadiumUI } from './stadium-ui.js';
 import { GolfPlay } from './golf-play.js';
 import { FishingPlay } from './fishing-play.js';
 import { GamepadControls } from './gamepad-controls.js';
@@ -59,7 +65,7 @@ import { createLooseCargo } from './car-cargo.js';
 import { CityMapSystem } from './city-map.js';
 import { setupSceneCulling, updateSceneCulling, cullAlso, showShadowStandIns } from './scene-culling.js';
 import { installNodeFrameIds } from './node-frame-ids.js';
-import { loadTerrain, setPools, setOnTerrain, groundHeight, waterLevel, riverDepth, streamGround, updateGroundStreaming, putStreamedGround, streamNear, groundStreamCenter } from './terrain.js';
+import { loadTerrain, stadiumGround, setPools, setOnTerrain, groundHeight, waterLevel, riverDepth, streamGround, updateGroundStreaming, putStreamedGround, streamNear, groundStreamCenter } from './terrain.js';
 import { loadYardData, allYards, squareYards } from './yards.js';
 import { LIFT } from './ground-lifts.js';
 import { buildCascades, CASCADE_START } from './cascades.js';
@@ -356,6 +362,7 @@ async function initApp() {
     return {
       group, made, culled,
       dispose() {
+        made?.boardAdapter?.dispose();
         group.removeFromParent();
         group.traverse((o) => { o.geometry?.dispose(); for (const m of [o.material].flat()) m?.dispose?.(); });
         for (const m of merged) m.geometry.dispose();
@@ -436,7 +443,7 @@ async function initApp() {
   const outskirts = outskirtsPart.made;
   markInit('outskirts');
   await showLoadingStage('Building the Big House...');
-  const landmarks = live.keep('landmarks', () => cityPart((g) => buildLandmarks(g), { cull: setupSceneCulling, still: true }), { inputs: [heights], from: [CITY_MAP, 'js/stadium-geodata.js', 'js/campus-landmarks.js', 'js/merge-static.js', 'js/landmarks.js'] });
+  const landmarks = live.keep('landmarks', () => cityPart((g) => buildLandmarks(g), { cull: setupSceneCulling, still: true }), { inputs: [heights], from: [CITY_MAP, 'js/stadium-geodata.js', 'js/stadium-space.js', 'js/campus-landmarks.js', 'js/merge-static.js', 'js/landmarks.js'] });
   // the parking structures, to drive up floor by floor; they stand in for the survey's blocks (parking-structures.js)
   const parkingPart = await live.keep('parkingStructures', () => cityPart((g) => buildParkingStructures(g), { cull: setupSceneCulling, still: true }),
     { inputs: [heights], from: ['js/parking-structures.js', 'data/parking-structures.json'] });
@@ -1889,6 +1896,7 @@ async function initApp() {
   // Reset game: every way of getting around back at its own start, the player in their own car on Main St, the time
   // back to now and what earlier plays left behind (parked cars swapped) forgotten
   function resetGame() {
+    stadiumEvent?.reset(); stadiumUI?.render();
     const cm = controllerManager;
     const p = cm.entities.person;
     // a round of golf or a line in the water ended now, not left to end on its own a frame later (and its saved round
@@ -2900,10 +2908,10 @@ async function initApp() {
 
   // the landmark last teleported to, and where the player landed for it (the teleport buttons, below)
   let arrival = null;
-  function teleportTo(x, z, heading = Math.PI, lookUp) {
+  function teleportTo(x, z, heading = Math.PI, lookUp, savedAltitude = null) {
     arrival = null;
     endChampionFlyover();
-    const destination = controllerManager.teleportActiveTo(x, z, heading);
+    const destination = controllerManager.teleportActiveTo(x, z, heading, savedAltitude);
     log(`[teleport] asked ${x.toFixed(1)}, ${z.toFixed(1)} → landed ${destination.x.toFixed(1)}, ${destination.z.toFixed(1)} as ${controllerManager.activeMode}`);
     touchControls.reset();
     gamepadControls.reset();
@@ -2926,7 +2934,8 @@ async function initApp() {
       mapOpenedAt = open ? performance.now() : null;
       controllerManager.resetInput();
       // the arrows and Space are the map's while it's open (controllers.js onKey)
-      controllerManager.keysSuspended = open;
+      controllerManager.keysSuspended = open || stadiumKeyboard;
+      if (open) stadiumEvent.cancelAim();
       touchControls.setEnabled(!open);
       gamepadControls.setEnabled(!open);
       const mapHint = document.getElementById('fullmap-hover-info');
@@ -2965,6 +2974,70 @@ async function initApp() {
     });
   });
 
+
+  // Game day is a dynamic island: one coordinator, one match, and borrowed landmark boards.
+  const stadiumHeight = stadiumGround() + FIELD_Y + 0.03;
+  const gameSpace = stadiumSpace(STADIUM.pitch, stadiumHeight);
+  let stadiumUI = null, stadiumKeyboard = false;
+  const playerState = (cm, camera) => {
+    const person = cm.entities.person;
+    return { mode: cm.activeMode, position: cm.getActiveEntity().position, camera: camera.position, epoch: cm.movementEpoch || 0,
+      moving: ['forward', 'backward', 'left', 'right', 'up'].some(k => cm.keys[k]),
+      blocked: !!(person.fallen || person.swimming || person.sitting || person.swing || person.golf || person.fishing || person.onBus || person.chute) };
+  };
+  function gameDayPlacement(candidates) {
+    const cm = controllerManager, oldMode = cm.activeMode, old = cm.getActiveEntity(), oldAt = old.position.clone(), oldHeading = old.heading;
+    golf.quit(); fishing.quit();
+    if (cm.entities.person.sitting) cm.standUp();
+    if (cm.entities.person.swing) cm.leaveSwing(false);
+    selectMode('person');
+    for (const at of candidates) {
+      const state = stadiumEvent.sim.state, line = gameSpace.world(0, (state.spot - 50) * 0.914 * stadiumEvent.sim.direction());
+      const face = Math.atan2(line.x - at.x, line.z - at.z);
+      const placed = teleportTo(at.x, at.z, face, 0, stadiumHeight);
+      const position = cm.entities.person.position, local = gameSpace.local(position);
+      if (Math.hypot(placed.x - at.x, placed.z - at.z) < 1 && Math.abs(position.y - stadiumHeight) < 0.3 && !onField(local, 2.48)) return true;
+    }
+    selectMode(oldMode); cm.teleportActiveTo(oldAt.x, oldAt.z, oldHeading, oldAt.y); return false;
+  }
+  const pose = { standing: true, hip: [0, 0.85, 0], shoulder: [0, 1.35, 0], foot: [0.14, 0.02, 0], hand: [0.18, 1.4, 0.25], hands: [[-0.18, 1.2, 0.2], [0.1, 1.55, 0.05]] };
+  const handPoint = new THREE.Vector3(), throwDirection = new THREE.Vector3();
+  const stadiumSolids = allColliders.filter(c => c.solid && Number.isFinite(c.minX) && Number.isFinite(c.minZ) && c.maxX > STADIUM.cx - 250 && c.minX < STADIUM.cx + 250 && c.maxZ > STADIUM.cz - 250 && c.minZ < STADIUM.cz + 250).map(c => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, minY: c.minY ?? groundHeight(c.minX, c.minZ), maxY: c.maxY ?? 10000 }));
+  const stadiumEvent = new StadiumEvent({
+    inArea: at => stadiumAreaContains(at, STADIUM),
+    space: gameSpace, center: { x: STADIUM.cx, z: STADIUM.cz }, board: landmarks.made.boardAdapter,
+    player: () => playerState(controllerManager, cameraSystem.camera),
+    players: () => [playerState(controllerManager, cameraSystem.camera), ...(split.drawn ? [playerState(split.second.cm, split.second.camera)] : [])],
+    arrive: gameDayPlacement,
+    rushTo: at => {
+      if (controllerManager.activeMode !== 'person') selectMode('person');
+      const placed = teleportTo(at.x, at.z, Math.atan2(STADIUM.pitch.cx - at.x, STADIUM.pitch.cz - at.z), 0, stadiumHeight);
+      return Math.hypot(placed.x - at.x, placed.z - at.z) < 1;
+    },
+    aim: () => { cameraSystem.camera.getWorldDirection(throwDirection); return throwDirection; },
+    hand: () => { controllerManager.entities.person.rig.handAt(1, handPoint); return { x: handPoint.x, y: handPoint.y, z: handPoint.z }; },
+    pose: kind => { controllerManager.entities.person.stadiumPose = kind ? pose : null; },
+    floor: (x, z) => { const bowl = bowlSurface(x, z); return bowl !== null ? stadiumGround() + bowl : groundHeight(x, z); },
+    solids: () => stadiumSolids,
+    crowdAt: (x, z) => { const h = bowlSurface(x, z); return h !== null && h > -13.6 && h < 5.5; },
+    createVisuals: async () => {
+      const lean = TIER.name === 'phone' || TIER.name === 'slow' || XBOX;
+      const actors = createStadiumActors({ scene, space: gameSpace, angle: STADIUM.pitch.angle, lean });
+      let crowd;
+      try { crowd = createStadiumCrowd({ scene, stadium: STADIUM, ground: stadiumGround(), lean }); }
+      catch (error) { actors.dispose(); throw error; }
+      return { actors, crowd };
+    },
+    report: (kind, id, epoch) => trafficSystem.reportStadiumIncident(kind, id, epoch, true),
+    notice: text => showNotice(text, 4), log: error => log(`[game day] ${error.stack || error}`),
+    caption: text => stadiumUI?.caption(text), render: () => stadiumUI?.render(),
+    say: (text, priority) => audioSystem.stadiumSay(text, priority),
+    ambience: (level, pulse) => audioSystem.stadium(level, pulse), stopSpeech: () => audioSystem.stopStadiumSpeech(),
+    reduced: () => matchMedia('(prefers-reduced-motion: reduce)').matches
+  });
+  stadiumUI = createStadiumUI({ event: stadiumEvent, canvas: renderer.domElement, leaveMenu: () => gamepadControls.leaveMenu(),
+    keyboardOwner: value => { stadiumKeyboard = value; controllerManager.keysSuspended = mapSystem.isFullMapOpen || value; if (value) controllerManager.resetInput(); } });
+  gamepadControls.callbacks.onContextInput = data => stadiumUI.pad(data);
 
   const openMapBtn = document.getElementById('btn-open-map');
   if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
@@ -3514,6 +3587,7 @@ async function initApp() {
       swingFoci[1] = split.drawn ? split.second?.cm.entities.person.position : null;
       controllerManager.swings.update(dt, swingFoci, swingCreak);
     }
+    stadiumEvent.beforeController(dt);
     controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
     {
       const cm = controllerManager, look = cm.carLook;
@@ -3608,6 +3682,7 @@ async function initApp() {
       split.drawn ? split.second.cm.getActiveEntity() : null,
       split.drawn ? split.second.cm.activeMode : null
     );
+    stadiumEvent.update(dt, { hidden: document.hidden, map: mapSystem.isFullMapOpen });
     mark('player & traffic');
     highwayTraffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity(), controllerManager.activeMode);
     arterialTraffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity());
@@ -3974,7 +4049,7 @@ async function initApp() {
     return { version: 2, activeMode: controllerManager.activeMode, entities, camera: cameraSystem.activePresetId,
              zoom: cameraSystem.zoomMultiplier, time: lightingSystem.activePresetId,
              map: mapSystem.isFullMapOpen, hudHidden: document.body.classList.contains('hud-minimized'),
-             split: { on: split.on, offered: split.offered, second: split.second?.snapshot() ?? null }, golf: golf.snapshot(), fishing: fishing.snapshot(),
+             stadiumEvent: stadiumEvent.snapshot(), split: { on: split.on, offered: split.offered, second: split.second?.snapshot() ?? null }, golf: golf.snapshot(), fishing: fishing.snapshot(),
              // (a train the player has: where on its line, and how fast it's going)
              train: controllerManager.entities.car.train ? { ...controllerManager.carLook, v: controllerManager.entities.car.train.v } : null };
   }
@@ -3997,6 +4072,7 @@ async function initApp() {
     // split screen as it was: the second player where they were, drawn again once the frame sees both controllers
     if (state.golf && controllerManager.activeMode === 'person') golf.restore(state.golf);
     if (state.fishing && controllerManager.activeMode === 'person') fishing.restore(state.fishing);
+    if (state.stadiumEvent) stadiumEvent.restore(state.stadiumEvent).catch(error => log(`[game day restore] ${error.message}`));
     if (state.split) { split.on = state.split.on === true; split.offered = state.split.offered === true; split.kept = state.split.second; }
   }
 
@@ -4026,7 +4102,7 @@ async function initApp() {
     // What this run made that no part keeps goes with it: the map and the camera system are made afresh by the next.
     // (the sound too: the next run makes its own, and this one's left playing would layer under it, frozen, a voice
     // more each run, until the browser runs out and the sound cuts out)
-    dispose() { stopFilling?.(); audioSystem.dispose(); golf.dispose(); fishing.dispose(); groundShade.group.removeFromParent(); groundShade.dispose(); split.second?.dispose(); split.view?.dispose(); document.body.classList.remove('split');
+    dispose() { stadiumUI.dispose(); stadiumEvent.dispose(); stopFilling?.(); audioSystem.dispose(); golf.dispose(); fishing.dispose(); groundShade.group.removeFromParent(); groundShade.dispose(); split.second?.dispose(); split.view?.dispose(); document.body.classList.remove('split');
       cameraSystem.release(); mapSystem.release(); renderPipeline.dispose(); colorGrade.dispose(); ssrPass?.dispose(); aoPass?.dispose(); scenePass.dispose(); } });
   container.appendChild(renderer.domElement);
 }

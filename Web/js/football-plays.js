@@ -8,7 +8,7 @@ export function planPlay(state, random) {
     const kick = state.spot >= 65;
     const eligible = state.possession === 'osu' ? lead >= 3 : lead < 14;
     return { family: kick ? 'Field goal' : 'Punt', kind: kick ? 'kick' : 'punt', gain: kick ? 0 : 32 + random() * 16,
-      success: kick && eligible && random() < Math.max(0.35, 0.95 - 0.012 * (100 - state.spot)), side: 1, duration: 5 };
+      success: kick && eligible && random() < Math.max(0.35, 0.95 - 0.012 * (100 - state.spot)), side: 1, duration: kick ? 7 : 5 };
   }
   let index = Math.floor(random() * PLAY_FAMILIES.length);
   if (index === state.lastFamily) index = (index + 1) % PLAY_FAMILIES.length;
